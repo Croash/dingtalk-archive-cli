@@ -1,0 +1,15 @@
+{
+  "name": "dingtalk-archive-cli",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "login": "dws auth login",
+    "whoami": "dws auth status",
+    "archive": "node archive.mjs",
+    "reparse": "node parse.mjs raw/latest.json"
+  },
+  "dependencies": {
+    "dingtalk-workspace-cli": "^1.0.69"
+  }
+}
