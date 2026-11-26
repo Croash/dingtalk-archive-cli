@@ -22,11 +22,12 @@ const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const DWS = path.join(ROOT, 'node_modules', '.bin', 'dws');
 
 function parseArgs(argv) {
-  const args = { group: '', cid: '', days: 7, out: path.join(ROOT, 'archive') };
+  const args = { group: '', cid: '', days: 7, download: false, out: path.join(ROOT, 'archive') };
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--group') args.group = argv[i + 1] ?? '';
     if (argv[i] === '--cid') args.cid = argv[i + 1] ?? '';
     if (argv[i] === '--days') args.days = Number(argv[i + 1] ?? 7);
+    if (argv[i] === '--download' || argv[i] === '--download-resources') args.download = true;
     if (argv[i] === '--out') args.out = path.resolve(argv[i + 1] ?? args.out);
   }
   return args;
@@ -36,6 +37,7 @@ function dws(parts) {
   const out = execFileSync(DWS, [...parts, '--format', 'json'], {
     encoding: 'utf8',
     maxBuffer: 512 * 1024 * 1024,
+    cwd: ROOT,
   });
   return JSON.parse(out);
 }
@@ -71,11 +73,25 @@ if (!cid) {
   }
 }
 
-// 2) 拉取时间窗内全部消息
+// 2) 拉取时间窗内全部消息;--download 时附带下载图片/文件
 const start = new Date(Date.now() - (args.days - 1) * 86_400_000);
 const startTime = `${dayString(start)} 00:00:00`;
 console.log(`拉取 ${cid} 自 ${startTime} 起的全部消息...`);
-const list = dws(['chat', 'message', 'list', '--group', cid, '--time', startTime, '--direction', 'newer', '--page-all']);
+
+let downloadFlags = [];
+if (args.download) {
+  const mediaDir = path.join(args.out, 'media');
+  const rel = path.relative(ROOT, mediaDir);
+  if (rel.startsWith('..')) {
+    console.warn('⚠️ --download 需要输出目录在项目内,跳过资源下载。');
+  } else {
+    fs.mkdirSync(mediaDir, { recursive: true });
+    downloadFlags = ['--download-resources', '--output-dir', rel];
+  }
+}
+const list = args.download && downloadFlags.length
+  ? dws(['chat', '+chat-messages', '--group', cid, '--time', startTime, '--direction', 'newer', '--page-all', ...downloadFlags])
+  : dws(['chat', 'message', 'list', '--group', cid, '--time', startTime, '--direction', 'newer', '--page-all']);
 
 // 3) 存原始返回,便于重解析
 fs.mkdirSync(path.join(ROOT, 'raw'), { recursive: true });

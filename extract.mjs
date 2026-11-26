@@ -2,11 +2,17 @@
  * dws 返回 JSON 的消息提取与按天分组。
  * dws 的响应结构没有稳定文档,统一用深遍历 + 宽松字段匹配;
  * 首次真实运行后如果提取不全,只改这个文件再跑 parse.mjs,不用重拉。
+ *
+ * 已验证的真实消息结构(chat message list):
+ * { content, createTime, sender, openMessageId, quotedMessage?, ... }
+ * - 引用回复: quotedMessage 内嵌原文/原作者/原时间
+ * - 图片/文件: 无 content 但带 mediaId/fileId/downloadCode
  */
 import { writeFileSync } from 'node:fs';
 
 const ID_KEYS = ['openconversationid', 'conversationid', 'opencid', 'cid'];
 const TITLE_KEYS = ['title', 'name', 'conversationtitle', 'groupname', 'chatname'];
+const SKIP_KEYS = ['quotedMessage']; // 引用原文不作为独立消息遍历,挂在父消息上
 
 function pick(obj, keys) {
   for (const key of Object.keys(obj)) {
@@ -15,15 +21,18 @@ function pick(obj, keys) {
   return undefined;
 }
 
-/** 深遍历,把回调应用到每个对象 */
-function walkObjects(node, fn) {
+/** 深遍历,把回调应用到每个对象;skipKeys 下的子树不再递归 */
+function walkObjects(node, fn, skipKeys = SKIP_KEYS) {
   if (Array.isArray(node)) {
-    node.forEach((item) => walkObjects(item, fn));
+    node.forEach((item) => walkObjects(item, fn, skipKeys));
     return;
   }
   if (node && typeof node === 'object') {
     fn(node);
-    Object.values(node).forEach((value) => walkObjects(value, fn));
+    for (const [key, value] of Object.entries(node)) {
+      if (skipKeys.includes(key)) continue;
+      walkObjects(value, fn, skipKeys);
+    }
   }
 }
 
@@ -33,6 +42,11 @@ function normalizeTs(raw) {
   if (!Number.isFinite(ts)) return null;
   if (ts > 1e9 && ts < 1e12) ts *= 1000;
   return ts;
+}
+
+function senderOf(obj, keys) {
+  const senderKey = keys.find((k) => /^sender$|^(senderstaffname|sendername|nickname|nick)$|sender.*(?:name|nick)/i.test(k));
+  return String(obj[senderKey ?? ''] ?? '') || '未知';
 }
 
 /** 从 chat search 的返回里找群候选 [{id, title}] */
@@ -49,19 +63,30 @@ export function findConversations(payload) {
   return found;
 }
 
-/** 提取消息 [{ts, sender, text}] */
+/** 提取消息 [{ts, sender, text, quote?}] */
 export function extractMessages(payload) {
   const found = [];
   walkObjects(payload, (obj) => {
     const keys = Object.keys(obj);
     const tsKey = keys.find((k) => /^(createtime|sendtime|msgtime|timestamp)$/i.test(k));
-    const contentKey = keys.find((k) => /^(content|message|text|msgcontent)$/i.test(k));
-    if (!tsKey || !contentKey) return;
+    if (!tsKey) return;
     const ts = normalizeTs(obj[tsKey]);
+    if (!ts) return;
+    const sender = senderOf(obj, keys);
+
+    // 图片/文件消息:无正文但有资源 ID
+    const contentKey = keys.find((k) => /^(content|message|text|msgcontent)$/i.test(k));
+    if (!contentKey) {
+      const resourceId = obj.mediaId ?? obj.fileId ?? obj.downloadCode;
+      if (resourceId) {
+        found.push({ ts, sender, text: `[图片/文件] ${resourceId}`, resource: String(resourceId) });
+      }
+      return;
+    }
+
     const rawContent = obj[contentKey];
     let text = '';
     if (typeof rawContent === 'string') {
-      // 部分消息 content 本身是 JSON 字符串,尝试解出纯文本
       try {
         const parsed = JSON.parse(rawContent);
         text = typeof parsed === 'string' ? parsed : (parsed?.content ?? parsed?.text ?? rawContent);
@@ -73,10 +98,15 @@ export function extractMessages(payload) {
         ? (rawContent.content ?? rawContent.text ?? JSON.stringify(rawContent))
         : String(rawContent);
     }
-    if (!ts || !String(text).trim()) return;
-    const senderKey = keys.find((k) => /^sender$|^(senderstaffname|sendername|nickname|nick)$|sender.*(?:name|nick)/i.test(k));
-    const sender = String(obj[senderKey ?? ''] ?? '') || '未知';
-    found.push({ ts, sender, text: String(text).trim() });
+    if (!String(text).trim()) return;
+
+    // 引用回复:quotedMessage 挂到本消息
+    const quoted = obj.quotedMessage;
+    const quote = (quoted && typeof quoted === 'object' && String(quoted.content ?? '').trim())
+      ? { sender: senderOf(quoted, Object.keys(quoted)) || '未知', text: String(quoted.content).trim() }
+      : null;
+
+    found.push({ ts, sender, text: String(text).trim(), ...(quote ? { quote } : {}) });
   });
 
   const seen = new Set();
@@ -101,6 +131,8 @@ export function groupByDay(messages) {
   return days;
 }
 
+const oneLine = (text) => text.replace(/\s+/g, ' ').trim();
+
 /** 写每天一个 markdown */
 export function writeDayMarkdown(days, outDir) {
   for (const [day, msgs] of days) {
@@ -111,7 +143,12 @@ export function writeDayMarkdown(days, outDir) {
         minute: '2-digit',
         hour12: false,
       });
-      lines.push(`- ${time} **${msg.sender}**: ${msg.text.replace(/\s+/g, ' ').trim()}`);
+      if (msg.quote) {
+        lines.push(`- ${time} **${msg.sender}** ↩ **${msg.quote.sender}**: ${oneLine(msg.text)}`);
+        lines.push(`  > 引用: ${oneLine(msg.quote.text)}`);
+      } else {
+        lines.push(`- ${time} **${msg.sender}**: ${oneLine(msg.text)}`);
+      }
     }
     writeFileSync(`${outDir}/${day}.md`, `${lines.join('\n')}\n`, 'utf8');
   }
