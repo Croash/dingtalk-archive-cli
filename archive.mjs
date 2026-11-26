@@ -11,12 +11,12 @@
  *   raw/latest.json          dws 原始返回(可反复重解析)
  *   archive/YYYY-MM-DD.md    每天一个聊天记录
  */
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { extractMessages, findConversations, groupByDay, writeDayMarkdown } from './extract.mjs';
+import { extractMessages, findConversations, groupByDay, linkImages, writeDayMarkdown } from './extract.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const DWS = path.join(ROOT, 'node_modules', '.bin', 'dws');
@@ -34,13 +34,49 @@ function parseArgs(argv) {
   return args;
 }
 
-function dws(parts) {
-  const out = execFileSync(DWS, [...parts, '--format', 'json'], {
+function parseDwsOutput(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    // 下载台账等输出可能混入 stdout,取首尾大括号之间的主体再解析
+    const start = text.indexOf('{');
+    const end = text.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      return JSON.parse(text.slice(start, end + 1));
+    }
+    return null;
+  }
+}
+
+/**
+ * 执行 dws。tolerant 模式下,资源下载的"目标文件已存在"视为已下载成功,
+ * 消息取 stderr 错误信封里的 partialResult(dws 的官方约定是保留这部分)。
+ */
+function dws(parts, { tolerant = false } = {}) {
+  const res = spawnSync(DWS, [...parts, '--format', 'json'], {
     encoding: 'utf8',
     maxBuffer: 512 * 1024 * 1024,
     cwd: ROOT,
   });
-  return JSON.parse(out);
+  if (res.status === 0) {
+    const parsed = parseDwsOutput(res.stdout);
+    if (parsed) return parsed;
+    throw new Error(`dws 输出无法解析为 JSON(前 200 字符): ${(res.stdout || '').slice(0, 200)}`);
+  }
+  if (tolerant) {
+    const envelope = parseDwsOutput(res.stderr || '') ?? parseDwsOutput(res.stdout || '');
+    const partial = envelope?.error?.details?.partialResult;
+    if (partial) {
+      const failures = partial.resourceDownloads?.failures ?? partial.failures ?? [];
+      const skipped = failures.filter((f) => String(f.error).includes('已存在')).length;
+      if (skipped) console.log(`ℹ️ ${skipped} 个资源文件已存在,跳过重复下载。`);
+      if (failures.length > skipped) {
+        console.warn(`⚠️ ${failures.length - skipped} 个资源下载失败,md 中将保留占位。`);
+      }
+      return partial;
+    }
+  }
+  throw new Error((res.stderr || res.stdout || `dws 退出码 ${res.status}`).slice(0, 500));
 }
 
 function dayString(date) {
@@ -104,14 +140,14 @@ if (args.day) {
     '--end', `${nextDay}T00:00:00+08:00`,
     '--order', 'asc', '--page-all',
     ...downloadFlags,
-  ]);
+  ], { tolerant: args.download });
   rawName = `day-${args.day}.json`;
 } else {
   const start = new Date(Date.now() - (args.days - 1) * 86_400_000);
   const startTime = `${dayString(start)} 00:00:00`;
   console.log(`拉取 ${cid} 自 ${startTime} 起的全部消息...`);
   list = args.download && downloadFlags.length
-    ? dws(['chat', '+chat-messages', '--group', cid, '--time', startTime, '--direction', 'newer', '--page-all', ...downloadFlags])
+    ? dws(['chat', '+chat-messages', '--group', cid, '--time', startTime, '--direction', 'newer', '--page-all', ...downloadFlags], { tolerant: true })
     : dws(['chat', 'message', 'list', '--group', cid, '--time', startTime, '--direction', 'newer', '--page-all']);
 }
 
@@ -120,8 +156,8 @@ fs.mkdirSync(path.join(ROOT, 'raw'), { recursive: true });
 fs.mkdirSync(args.out, { recursive: true });
 fs.writeFileSync(path.join(ROOT, 'raw', rawName), JSON.stringify(list, null, 2), 'utf8');
 
-// 4) 提取并按天写出
-const messages = extractMessages(list);
+// 4) 提取并按天写出;已下载的图片替换为本地 markdown 引用
+const messages = linkImages(extractMessages(list), path.join(args.out, 'media'), 'media/');
 console.log(`提取出 ${messages.length} 条消息。`);
 if (!messages.length) {
   console.error('⚠️ 提取为 0 条。原始返回已存 raw/latest.json,发给我看下真实结构,我调整 extract.mjs 后跑 npm run reparse 即可。');

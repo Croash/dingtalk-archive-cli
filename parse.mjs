@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { extractMessages, groupByDay, writeDayMarkdown } from './extract.mjs';
+import { extractMessages, groupByDay, linkImages, writeDayMarkdown } from './extract.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
@@ -26,7 +26,7 @@ for (let i = 1; i < argv.length; i += 1) {
 fs.mkdirSync(out, { recursive: true });
 
 const payload = JSON.parse(fs.readFileSync(path.resolve(file), 'utf8'));
-const messages = extractMessages(payload);
+const messages = linkImages(extractMessages(payload), path.join(out, 'media'), 'media/');
 console.log(`提取出 ${messages.length} 条消息。`);
 
 const cutoff = Date.now() - days * 86_400_000;

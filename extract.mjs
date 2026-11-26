@@ -8,7 +8,7 @@
  * - 引用回复: quotedMessage 内嵌原文/原作者/原时间
  * - 图片/文件: 无 content 但带 mediaId/fileId/downloadCode
  */
-import { writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 
 const ID_KEYS = ['openconversationid', 'conversationid', 'opencid', 'cid'];
 const TITLE_KEYS = ['title', 'name', 'conversationtitle', 'groupname', 'chatname'];
@@ -129,6 +129,21 @@ export function groupByDay(messages) {
     days.get(day).push(msg);
   }
   return days;
+}
+
+/** 把文本里的 [图片消息](mediaId=@xx) 替换为已下载本地文件的 markdown 引用 */
+export function linkImages(messages, mediaDir, relPrefix = 'media/') {
+  if (!existsSync(mediaDir)) return messages;
+  const files = readdirSync(mediaDir).filter((file) => !file.startsWith('.'));
+  for (const msg of messages) {
+    msg.text = msg.text.replace(/\[图片消息\]\(mediaId=(@?[^)]+)\)/g, (full, id) => {
+      const prefix = String(id).replace(/^@/, '');
+      // 下载文件名 = mediaId 去掉 @ 前缀 + 尺寸 + 扩展名,按前缀匹配
+      const file = files.find((name) => name.startsWith(prefix));
+      return file ? `![图片](${relPrefix}${file})` : full;
+    });
+  }
+  return messages;
 }
 
 const oneLine = (text) => text.replace(/\s+/g, ' ').trim();
