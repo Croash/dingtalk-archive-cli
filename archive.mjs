@@ -22,11 +22,12 @@ const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const DWS = path.join(ROOT, 'node_modules', '.bin', 'dws');
 
 function parseArgs(argv) {
-  const args = { group: '', cid: '', days: 7, download: false, out: path.join(ROOT, 'archive') };
+  const args = { group: '', cid: '', days: 7, day: '', download: false, out: path.join(ROOT, 'archive') };
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--group') args.group = argv[i + 1] ?? '';
     if (argv[i] === '--cid') args.cid = argv[i + 1] ?? '';
     if (argv[i] === '--days') args.days = Number(argv[i + 1] ?? 7);
+    if (argv[i] === '--day') args.day = String(argv[i + 1] ?? '');
     if (argv[i] === '--download' || argv[i] === '--download-resources') args.download = true;
     if (argv[i] === '--out') args.out = path.resolve(argv[i + 1] ?? args.out);
   }
@@ -48,7 +49,11 @@ function dayString(date) {
 
 const args = parseArgs(process.argv.slice(2));
 if (!args.group && !args.cid) {
-  console.error('用法: npm run archive -- --group "群名" [--days 7] 或 --cid <openConversationId>');
+  console.error('用法: npm run archive -- --group "群名" [--days 7 | --day 2026-11-23] [--download] 或 --cid <openConversationId>');
+  process.exit(1);
+}
+if (args.day && !/^\d{4}-\d{2}-\d{2}$/.test(args.day)) {
+  console.error('⚠️ --day 格式应为 YYYY-MM-DD,例如 --day 2026-11-23');
   process.exit(1);
 }
 
@@ -73,11 +78,7 @@ if (!cid) {
   }
 }
 
-// 2) 拉取时间窗内全部消息;--download 时附带下载图片/文件
-const start = new Date(Date.now() - (args.days - 1) * 86_400_000);
-const startTime = `${dayString(start)} 00:00:00`;
-console.log(`拉取 ${cid} 自 ${startTime} 起的全部消息...`);
-
+// 2) 拉取消息;--day 用范围模式精确框住单天 [00:00, 次日00:00),否则按天数窗口
 let downloadFlags = [];
 if (args.download) {
   const mediaDir = path.join(args.out, 'media');
@@ -89,14 +90,35 @@ if (args.download) {
     downloadFlags = ['--download-resources', '--output-dir', rel];
   }
 }
-const list = args.download && downloadFlags.length
-  ? dws(['chat', '+chat-messages', '--group', cid, '--time', startTime, '--direction', 'newer', '--page-all', ...downloadFlags])
-  : dws(['chat', 'message', 'list', '--group', cid, '--time', startTime, '--direction', 'newer', '--page-all']);
+
+let list;
+let rawName = 'latest.json';
+if (args.day) {
+  const [y, m, dd] = args.day.split('-').map(Number);
+  const next = new Date(Date.UTC(y, m - 1, dd + 1));
+  const nextDay = `${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, '0')}-${String(next.getUTCDate()).padStart(2, '0')}`;
+  console.log(`拉取 ${cid} 在 ${args.day} 当天的消息...`);
+  list = dws([
+    'chat', '+chat-messages', '--group', cid,
+    '--start', `${args.day}T00:00:00+08:00`,
+    '--end', `${nextDay}T00:00:00+08:00`,
+    '--order', 'asc', '--page-all',
+    ...downloadFlags,
+  ]);
+  rawName = `day-${args.day}.json`;
+} else {
+  const start = new Date(Date.now() - (args.days - 1) * 86_400_000);
+  const startTime = `${dayString(start)} 00:00:00`;
+  console.log(`拉取 ${cid} 自 ${startTime} 起的全部消息...`);
+  list = args.download && downloadFlags.length
+    ? dws(['chat', '+chat-messages', '--group', cid, '--time', startTime, '--direction', 'newer', '--page-all', ...downloadFlags])
+    : dws(['chat', 'message', 'list', '--group', cid, '--time', startTime, '--direction', 'newer', '--page-all']);
+}
 
 // 3) 存原始返回,便于重解析
 fs.mkdirSync(path.join(ROOT, 'raw'), { recursive: true });
 fs.mkdirSync(args.out, { recursive: true });
-fs.writeFileSync(path.join(ROOT, 'raw', 'latest.json'), JSON.stringify(list, null, 2), 'utf8');
+fs.writeFileSync(path.join(ROOT, 'raw', rawName), JSON.stringify(list, null, 2), 'utf8');
 
 // 4) 提取并按天写出
 const messages = extractMessages(list);
