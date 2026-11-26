@@ -16,10 +16,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { extractMessages, findConversations, groupByDay, linkImages, writeDayMarkdown } from './extract.mjs';
+import { dayMarkdownLines, extractMessages, findConversations, groupByDay, linkImages } from './extract.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const DWS = path.join(ROOT, 'node_modules', '.bin', 'dws');
+const STAGING_DIR = path.join(ROOT, 'raw', 'media-staging');
+
+function sanitizeName(name) {
+  return String(name).replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 60) || '未命名';
+}
 
 function parseArgs(argv) {
   const args = { group: '', cid: '', days: 7, day: '', download: false, out: path.join(ROOT, 'archive') };
@@ -95,6 +100,7 @@ if (args.day && !/^\d{4}-\d{2}-\d{2}$/.test(args.day)) {
 
 // 1) 定位会话
 let cid = args.cid;
+let groupTitle = '';
 if (!cid) {
   console.log(`按群名搜索: ${args.group}`);
   const search = dws(['chat', 'search', '--query', args.group]);
@@ -103,7 +109,8 @@ if (!cid) {
   const matched = exact.length ? exact : candidates;
   if (matched.length === 1) {
     cid = matched[0].id;
-    console.log(`✅ 匹配群: ${matched[0].title} (${cid})`);
+    groupTitle = matched[0].title;
+    console.log(`✅ 匹配群: ${groupTitle} (${cid})`);
   } else if (matched.length === 0) {
     console.error('❌ 没找到该群。确认群名,或用 npm run whoami 检查登录态。');
     process.exit(1);
@@ -113,16 +120,23 @@ if (!cid) {
     process.exit(1);
   }
 }
+if (!groupTitle) groupTitle = cid;
+
+// 1.5) 登录人(目录第一层)
+const profiles = dws(['profile', 'list']);
+const currentProfile = (profiles?.profiles ?? []).find((p) => p.isCurrent) ?? profiles?.profiles?.[0];
+const userName = sanitizeName(currentProfile?.userName ?? '当前用户');
+console.log(`登录人: ${userName}`);
 
 // 2) 拉取消息;--day 用范围模式精确框住单天 [00:00, 次日00:00),否则按天数窗口
+// 资源先下载到 staging,再按消息归属的日期移入对应日期文件夹
 let downloadFlags = [];
 if (args.download) {
-  const mediaDir = path.join(args.out, 'media');
-  const rel = path.relative(ROOT, mediaDir);
+  const rel = path.relative(ROOT, STAGING_DIR);
   if (rel.startsWith('..')) {
-    console.warn('⚠️ --download 需要输出目录在项目内,跳过资源下载。');
+    console.warn('⚠️ --download 需要 --out 在项目内,跳过资源下载。');
   } else {
-    fs.mkdirSync(mediaDir, { recursive: true });
+    fs.mkdirSync(STAGING_DIR, { recursive: true });
     downloadFlags = ['--download-resources', '--output-dir', rel];
   }
 }
@@ -156,13 +170,44 @@ fs.mkdirSync(path.join(ROOT, 'raw'), { recursive: true });
 fs.mkdirSync(args.out, { recursive: true });
 fs.writeFileSync(path.join(ROOT, 'raw', rawName), JSON.stringify(list, null, 2), 'utf8');
 
-// 4) 提取并按天写出;已下载的图片替换为本地 markdown 引用
-const messages = linkImages(extractMessages(list), path.join(args.out, 'media'), 'media/');
+// 4) 提取并按「登录人/群名/日期」写出;图片从 staging 移入对应日期文件夹
+const messages = extractMessages(list);
 console.log(`提取出 ${messages.length} 条消息。`);
 if (!messages.length) {
   console.error('⚠️ 提取为 0 条。原始返回已存 raw/latest.json,发给我看下真实结构,我调整 extract.mjs 后跑 npm run reparse 即可。');
   process.exit(2);
 }
+
 const days = groupByDay(messages);
-writeDayMarkdown(days, args.out);
-console.log(`✅ 已写出 ${days.size} 天的记录到 ${args.out}/`);
+const baseDir = path.join(args.out, userName, sanitizeName(groupTitle));
+const stagingFiles = fs.existsSync(STAGING_DIR)
+  ? fs.readdirSync(STAGING_DIR).filter((file) => !file.startsWith('.'))
+  : [];
+
+for (const [day, msgs] of days) {
+  const dayDir = path.join(baseDir, day);
+  const mediaDir = path.join(dayDir, 'media');
+  fs.mkdirSync(dayDir, { recursive: true });
+
+  // 把该天消息引用的资源从 staging 移入日期 media 目录
+  for (const msg of msgs) {
+    for (const match of msg.text.matchAll(/\[图片消息\]\(mediaId=(@?[^)]+)\)/g)) {
+      const prefix = String(match[1]).replace(/^@/, '');
+      const file = stagingFiles.find((name) => name.startsWith(prefix));
+      if (file) {
+        fs.mkdirSync(mediaDir, { recursive: true });
+        fs.renameSync(path.join(STAGING_DIR, file), path.join(mediaDir, file));
+      }
+    }
+  }
+
+  linkImages(msgs, mediaDir, 'media/');
+  fs.writeFileSync(path.join(dayDir, 'chat.md'), `${dayMarkdownLines(day, msgs).join('\n')}\n`, 'utf8');
+}
+console.log(`✅ 已写出 ${days.size} 天到 ${baseDir}/<日期>/chat.md`);
+const stagingLeft = fs.existsSync(STAGING_DIR)
+  ? fs.readdirSync(STAGING_DIR).filter((file) => !file.startsWith('.')).length
+  : 0;
+if (stagingLeft) {
+  console.log(`ℹ️ staging 剩余 ${stagingLeft} 个未匹配文件,保留在 raw/media-staging/。`);
+}

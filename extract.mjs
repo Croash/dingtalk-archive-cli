@@ -148,23 +148,28 @@ export function linkImages(messages, mediaDir, relPrefix = 'media/') {
 
 const oneLine = (text) => text.replace(/\s+/g, ' ').trim();
 
-/** 写每天一个 markdown */
+/** 生成一天的 markdown 行 */
+export function dayMarkdownLines(day, msgs) {
+  const lines = [`# ${day}`, ''];
+  for (const msg of msgs) {
+    const time = new Date(msg.ts).toLocaleTimeString('zh-CN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+    if (msg.quote) {
+      lines.push(`- ${time} **${msg.sender}** ↩ **${msg.quote.sender}**: ${oneLine(msg.text)}`);
+      lines.push(`  > 引用: ${oneLine(msg.quote.text)}`);
+    } else {
+      lines.push(`- ${time} **${msg.sender}**: ${oneLine(msg.text)}`);
+    }
+  }
+  return lines;
+}
+
+/** 写每天一个 markdown(平铺布局,供 reparse 用) */
 export function writeDayMarkdown(days, outDir) {
   for (const [day, msgs] of days) {
-    const lines = [`# ${day}`, ''];
-    for (const msg of msgs) {
-      const time = new Date(msg.ts).toLocaleTimeString('zh-CN', {
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: false,
-      });
-      if (msg.quote) {
-        lines.push(`- ${time} **${msg.sender}** ↩ **${msg.quote.sender}**: ${oneLine(msg.text)}`);
-        lines.push(`  > 引用: ${oneLine(msg.quote.text)}`);
-      } else {
-        lines.push(`- ${time} **${msg.sender}**: ${oneLine(msg.text)}`);
-      }
-    }
-    writeFileSync(`${outDir}/${day}.md`, `${lines.join('\n')}\n`, 'utf8');
+    writeFileSync(`${outDir}/${day}.md`, `${dayMarkdownLines(day, msgs).join('\n')}\n`, 'utf8');
   }
 }
