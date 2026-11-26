@@ -74,7 +74,7 @@ export function extractMessages(payload) {
         : String(rawContent);
     }
     if (!ts || !String(text).trim()) return;
-    const senderKey = keys.find((k) => /(sender.*(name|nick)|senderstaffname|nickname|sendername|^nick$)/i.test(k));
+    const senderKey = keys.find((k) => /^sender$|^(senderstaffname|sendername|nickname|nick)$|sender.*(?:name|nick)/i.test(k));
     const sender = String(obj[senderKey ?? ''] ?? '') || '未知';
     found.push({ ts, sender, text: String(text).trim() });
   });
