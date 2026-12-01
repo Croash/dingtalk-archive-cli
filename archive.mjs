@@ -191,8 +191,8 @@ for (const [day, msgs] of days) {
 
   // 把该天消息引用的资源从 staging 移入日期 media 目录
   for (const msg of msgs) {
-    for (const match of msg.text.matchAll(/\[图片消息\]\(mediaId=(@?[^)]+)\)/g)) {
-      const prefix = String(match[1]).replace(/^@/, '');
+    for (const match of msg.text.matchAll(/\[图片消息\]\(mediaId=([$@]?[^)]+)\)/g)) {
+      const prefix = String(match[1]).replace(/^[$@]/, '');
       const file = stagingFiles.find((name) => name.startsWith(prefix));
       if (file) {
         fs.mkdirSync(mediaDir, { recursive: true });
@@ -205,6 +205,37 @@ for (const [day, msgs] of days) {
   fs.writeFileSync(path.join(dayDir, 'chat.md'), `${dayMarkdownLines(day, msgs).join('\n')}\n`, 'utf8');
 }
 console.log(`✅ 已写出 ${days.size} 天到 ${baseDir}/<日期>/chat.md`);
+
+// 兜底:文本无占位但 resourceRefs 里引用的资源(如表情的图片版),按引用它的消息日期归位
+(function placeByResourceRefs() {
+  if (!fs.existsSync(STAGING_DIR)) return;
+  const staging = fs.readdirSync(STAGING_DIR).filter((file) => !file.startsWith('.'));
+  if (!staging.length) return;
+  const refDays = [];
+  (function walk(node) {
+    if (Array.isArray(node)) return node.forEach(walk);
+    if (node && typeof node === 'object') {
+      if (Array.isArray(node.resourceRefs)) {
+        for (const ref of node.resourceRefs) {
+          const id = String(ref?.resourceId ?? '').replace(/^[$@]/, '');
+          const ts = new Date(node.createTime ?? node.sendTime ?? Date.now()).getTime();
+          if (id && Number.isFinite(ts)) refDays.push({ id, ts });
+        }
+      }
+      Object.values(node).forEach(walk);
+    }
+  })(list);
+  for (const file of staging) {
+    const ref = refDays.find((entry) => file.startsWith(entry.id));
+    if (!ref) continue;
+    const day = new Date(ref.ts).toLocaleDateString('sv-SE');
+    const targetDir = path.join(baseDir, day, 'media');
+    fs.mkdirSync(targetDir, { recursive: true });
+    const target = path.join(targetDir, file);
+    if (!fs.existsSync(target)) fs.renameSync(path.join(STAGING_DIR, file), target);
+  }
+})();
+
 const stagingLeft = fs.existsSync(STAGING_DIR)
   ? fs.readdirSync(STAGING_DIR).filter((file) => !file.startsWith('.')).length
   : 0;

@@ -136,9 +136,9 @@ export function linkImages(messages, mediaDir, relPrefix = 'media/') {
   if (!existsSync(mediaDir)) return messages;
   const files = readdirSync(mediaDir).filter((file) => !file.startsWith('.'));
   for (const msg of messages) {
-    msg.text = msg.text.replace(/\[图片消息\]\(mediaId=(@?[^)]+)\)/g, (full, id) => {
-      const prefix = String(id).replace(/^@/, '');
-      // 下载文件名 = mediaId 去掉 @ 前缀 + 尺寸 + 扩展名,按前缀匹配
+    msg.text = msg.text.replace(/\[图片消息\]\(mediaId=([$@]?[^)]+)\)/g, (full, id) => {
+      const prefix = String(id).replace(/^[$@]/, '');
+      // 下载文件名 = mediaId 去掉 @/$ 前缀 + 尺寸 + 扩展名,按前缀匹配
       const file = files.find((name) => name.startsWith(prefix));
       return file ? `![图片](${relPrefix}${file})` : full;
     });
