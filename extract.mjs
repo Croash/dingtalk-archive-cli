@@ -106,16 +106,23 @@ export function extractMessages(payload) {
       ? { sender: senderOf(quoted, Object.keys(quoted)) || '未知', text: String(quoted.content).trim() }
       : null;
 
-    found.push({ ts, sender, text: String(text).trim(), ...(quote ? { quote } : {}) });
+    found.push({
+      ts,
+      sender,
+      text: String(text).trim(),
+      ...(obj.messageId || obj.openMessageId ? { id: String(obj.messageId ?? obj.openMessageId) } : {}),
+      ...(quote ? { quote } : {}),
+    });
   });
 
   const seen = new Set();
   return found
     .sort((a, b) => a.ts - b.ts)
     .filter((msg) => {
-      const id = `${msg.ts}|${msg.sender}|${msg.text.slice(0, 64)}`;
-      if (seen.has(id)) return false;
-      seen.add(id);
+      // 优先用 messageId 去重;无 id 时退回 时间+人+文本前缀
+      const key = msg.id ?? `${msg.ts}|${msg.sender}|${msg.text.slice(0, 64)}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
       return true;
     });
 }
@@ -148,7 +155,7 @@ export function linkImages(messages, mediaDir, relPrefix = 'media/') {
 
 const oneLine = (text) => text.replace(/\s+/g, ' ').trim();
 
-/** 生成一天的 markdown 行 */
+/** 生成一天的 markdown 行;每条以 HTML 注释携带 messageId(渲染不显示),末尾留 last-message-id 书签 */
 export function dayMarkdownLines(day, msgs) {
   const lines = [`# ${day}`, ''];
   for (const msg of msgs) {
@@ -157,12 +164,17 @@ export function dayMarkdownLines(day, msgs) {
       minute: '2-digit',
       hour12: false,
     });
+    const idComment = msg.id ? ` <!-- ${msg.id} -->` : '';
     if (msg.quote) {
-      lines.push(`- ${time} **${msg.sender}** ↩ **${msg.quote.sender}**: ${oneLine(msg.text)}`);
+      lines.push(`- ${time} **${msg.sender}** ↩ **${msg.quote.sender}**: ${oneLine(msg.text)}${idComment}`);
       lines.push(`  > 引用: ${oneLine(msg.quote.text)}`);
     } else {
-      lines.push(`- ${time} **${msg.sender}**: ${oneLine(msg.text)}`);
+      lines.push(`- ${time} **${msg.sender}**: ${oneLine(msg.text)}${idComment}`);
     }
+  }
+  const lastWithId = [...msgs].reverse().find((msg) => msg.id);
+  if (lastWithId) {
+    lines.push('', `<!-- last-message-id: ${lastWithId.id} -->`);
   }
   return lines;
 }

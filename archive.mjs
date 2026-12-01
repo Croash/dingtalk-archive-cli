@@ -236,6 +236,20 @@ console.log(`✅ 已写出 ${days.size} 天到 ${baseDir}/<日期>/chat.md`);
   }
 })();
 
+// staging 剩余里凡是已归位到某天 media 的同名重复文件,清理掉(同 mediaId 生成同名文件,内容必然一致)
+(function cleanDuplicatedStaging() {
+  if (!fs.existsSync(STAGING_DIR)) return;
+  const left = fs.readdirSync(STAGING_DIR).filter((file) => !file.startsWith('.'));
+  for (const file of left) {
+    for (const day of days.keys()) {
+      if (fs.existsSync(path.join(baseDir, day, 'media', file))) {
+        fs.rmSync(path.join(STAGING_DIR, file));
+        break;
+      }
+    }
+  }
+})();
+
 const stagingLeft = fs.existsSync(STAGING_DIR)
   ? fs.readdirSync(STAGING_DIR).filter((file) => !file.startsWith('.')).length
   : 0;
