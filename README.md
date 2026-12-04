@@ -23,14 +23,22 @@ npm run whoami       # 查看登录态;过期重跑 login
 
 ## 使用
 
+图片/文件**默认下载**,不需要额外参数;纯文本归档加 `--no-download`。群名**自动记忆**:指定一次后,后续省略 `--group` 即可复用。
+
 ```bash
-# 单天归档(推荐配合 --download 带图片)
-npm run archive -- --group "群名" --day 2026-11-23 --download
+# 日常归档(最简形态:复用上次的群,默认下载图片)
+npm run archive -- --day 2026-12-04
+
+# 首次/切换目标群:按群名指定(会记住该群)
+npm run archive -- --group "群名" --day 2026-12-04
 
 # 最近 N 天
-npm run archive -- --group "群名" --days 7 --download
+npm run archive -- --group "群名" --days 7
 
-# 已知群 ID 时可跳过搜群
+# 纯文本归档,不下载图片
+npm run archive -- --day 2026-12-04 --no-download
+
+# 已知群 ID 时跳过搜索
 npm run archive -- --cid <openConversationId> --days 30
 
 # 从 raw/ 重新生成 md(调整提取逻辑后,无需重新拉取)
@@ -61,8 +69,8 @@ md 内效果:
 
 ## 说明
 
-- `--group` 按群名搜索,多候选时会列出列表让你用 `--cid` 指定
-- 重复运行幂等:图片已存在时跳过下载,不报错
+- 重复运行幂等:图片已存在时跳过下载,不报错;消息按 messageId 去重
+- 每条消息在 md 中以 HTML 注释携带 messageId(渲染不显示),文件末尾有 `<!-- last-message-id -->` 书签,一天多次拉取可据此续读
 - 消息提取逻辑集中在 `extract.mjs`,dws 响应结构变化时只改它,再跑 `npm run reparse`
 - `archive/`、`raw/`、登录态均在 `.gitignore` 中,聊天内容不会进仓库
 - 引用回复带 `quotedMessage` 原文;图片按 mediaId 前缀匹配下载文件并替换为本地引用

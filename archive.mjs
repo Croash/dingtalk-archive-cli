@@ -27,13 +27,13 @@ function sanitizeName(name) {
 }
 
 function parseArgs(argv) {
-  const args = { group: '', cid: '', days: 7, day: '', download: false, out: path.join(ROOT, 'archive') };
+  const args = { group: '', cid: '', days: 7, day: '', download: true, out: path.join(ROOT, 'archive') };
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--group') args.group = argv[i + 1] ?? '';
     if (argv[i] === '--cid') args.cid = argv[i + 1] ?? '';
     if (argv[i] === '--days') args.days = Number(argv[i + 1] ?? 7);
     if (argv[i] === '--day') args.day = String(argv[i + 1] ?? '');
-    if (argv[i] === '--download' || argv[i] === '--download-resources') args.download = true;
+    if (argv[i] === '--no-download') args.download = false;
     if (argv[i] === '--out') args.out = path.resolve(argv[i + 1] ?? args.out);
   }
   return args;
@@ -89,8 +89,9 @@ function dayString(date) {
 }
 
 const args = parseArgs(process.argv.slice(2));
-if (!args.group && !args.cid) {
-  console.error('用法: npm run archive -- --group "群名" [--days 7 | --day 2026-11-23] [--download] 或 --cid <openConversationId>');
+if (!args.group && !args.cid && !fs.existsSync(path.join(ROOT, 'raw', 'last-group.json'))) {
+  console.error('用法: npm run archive -- [--group "群名" | --cid <openConversationId>] [--day 2026-12-04 | --days N] [--no-download]');
+  console.error('首次需指定群名;之后省略时自动复用上次归档的群。');
   process.exit(1);
 }
 if (args.day && !/^\d{4}-\d{2}-\d{2}$/.test(args.day)) {
@@ -98,10 +99,11 @@ if (args.day && !/^\d{4}-\d{2}-\d{2}$/.test(args.day)) {
   process.exit(1);
 }
 
-// 1) 定位会话
+// 1) 定位会话:--cid > --group(搜到后记住)> 上次使用的群
+const lastGroupFile = path.join(ROOT, 'raw', 'last-group.json');
 let cid = args.cid;
 let groupTitle = '';
-if (!cid) {
+if (!cid && args.group) {
   console.log(`按群名搜索: ${args.group}`);
   const search = dws(['chat', 'search', '--query', args.group]);
   const candidates = findConversations(search);
@@ -111,6 +113,8 @@ if (!cid) {
     cid = matched[0].id;
     groupTitle = matched[0].title;
     console.log(`✅ 匹配群: ${groupTitle} (${cid})`);
+    fs.mkdirSync(path.join(ROOT, 'raw'), { recursive: true });
+    fs.writeFileSync(lastGroupFile, JSON.stringify({ id: cid, title: groupTitle }, null, 2), 'utf8');
   } else if (matched.length === 0) {
     console.error('❌ 没找到该群。确认群名,或用 npm run whoami 检查登录态。');
     process.exit(1);
@@ -119,6 +123,18 @@ if (!cid) {
     matched.forEach((c) => console.error(`  ${c.id}  ${c.title}`));
     process.exit(1);
   }
+}
+if (!cid && fs.existsSync(lastGroupFile)) {
+  const saved = JSON.parse(fs.readFileSync(lastGroupFile, 'utf8'));
+  if (saved?.id) {
+    cid = saved.id;
+    groupTitle = String(saved.title ?? cid);
+    console.log(`♻️ 复用上次群: ${groupTitle} (${cid})`);
+  }
+}
+if (!cid) {
+  console.error('❌ 无可用的群。先跑一次 --group "群名" 指定目标。');
+  process.exit(1);
 }
 if (!groupTitle) groupTitle = cid;
 
