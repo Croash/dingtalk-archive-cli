@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { dayMarkdownLines, extractMessages, findConversations, groupByDay, linkImages } from './extract.mjs';
+import { createMasker, dayMarkdownLines, extractMessages, findConversations, groupByDay, linkImages } from './extract.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const DWS = path.join(ROOT, 'node_modules', '.bin', 'dws');
@@ -27,13 +27,14 @@ function sanitizeName(name) {
 }
 
 function parseArgs(argv) {
-  const args = { group: '', cid: '', days: 7, day: '', download: true, out: path.join(ROOT, 'archive') };
+  const args = { group: '', cid: '', days: 7, day: '', download: true, mask: false, out: path.join(ROOT, 'archive') };
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--group') args.group = argv[i + 1] ?? '';
     if (argv[i] === '--cid') args.cid = argv[i + 1] ?? '';
     if (argv[i] === '--days') args.days = Number(argv[i + 1] ?? 7);
     if (argv[i] === '--day') args.day = String(argv[i + 1] ?? '');
     if (argv[i] === '--no-download') args.download = false;
+    if (argv[i] === '--mask') args.mask = true;
     if (argv[i] === '--out') args.out = path.resolve(argv[i + 1] ?? args.out);
   }
   return args;
@@ -271,4 +272,41 @@ const stagingLeft = fs.existsSync(STAGING_DIR)
   : 0;
 if (stagingLeft) {
   console.log(`ℹ️ staging 剩余 ${stagingLeft} 个未匹配文件,保留在 raw/media-staging/。`);
+}
+
+// 5) --mask:输出脱敏副本到 archive-masked/,目录与正文都不含真实群名/姓名/PII,不含图片
+if (args.mask) {
+  const maskedRoot = path.join(ROOT, 'archive-masked');
+  const maskGroupsFile = path.join(ROOT, 'raw', 'mask-groups.json');
+  let registry = {};
+  try {
+    registry = JSON.parse(fs.readFileSync(maskGroupsFile, 'utf8'));
+  } catch {
+    /* 首次使用 */
+  }
+  if (!registry[cid]) registry[cid] = `群${Object.keys(registry).length + 1}`;
+  fs.writeFileSync(maskGroupsFile, JSON.stringify(registry, null, 2), 'utf8');
+  const groupCode = registry[cid];
+
+  const known = [userName];
+  for (const msgs of days.values()) {
+    for (const msg of msgs) {
+      known.push(msg.sender, msg.quote?.sender);
+    }
+  }
+  const masker = createMasker(known);
+  for (const [day, msgs] of days) {
+    const maskedDir = path.join(maskedRoot, groupCode, day);
+    fs.mkdirSync(maskedDir, { recursive: true });
+    const maskedMsgs = msgs.map((msg) => ({
+      ...msg,
+      sender: masker.name(msg.sender),
+      text: masker.maskText(msg.text),
+      ...(msg.quote
+        ? { quote: { sender: masker.name(msg.quote.sender), text: masker.maskText(msg.quote.text) } }
+        : {}),
+    }));
+    fs.writeFileSync(path.join(maskedDir, 'chat.md'), `${dayMarkdownLines(day, maskedMsgs).join('\n')}\n`, 'utf8');
+  }
+  console.log(`🎭 脱敏副本已写出 ${days.size} 天到 ${maskedRoot}/${groupCode}/<日期>/chat.md(不含图片)`);
 }

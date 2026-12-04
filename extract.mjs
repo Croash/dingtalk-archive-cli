@@ -155,6 +155,46 @@ export function linkImages(messages, mediaDir, relPrefix = 'media/') {
 
 const oneLine = (text) => text.replace(/\s+/g, ' ').trim();
 
+/** 创建脱敏器:姓名→成员A/B/C 代号(按首次出现顺序),正文脱敏手机号/身份证/邮箱/@人名 */
+export function createMasker(knownNames = []) {
+  const map = new Map();
+  const code = (name) => {
+    if (!map.has(name)) {
+      const size = map.size;
+      const codename = `成员${String.fromCharCode(65 + (size % 26))}${size >= 26 ? Math.floor(size / 26) + 1 : ''}`;
+      map.set(name, codename);
+      // 3 字及以上姓名,「名」(去姓)也映射到同一代号,覆盖"泽林"这类不带姓的称呼
+      if (name.length >= 3 && !map.has(name.slice(1))) {
+        map.set(name.slice(1), codename);
+      }
+    }
+    return map.get(name);
+  };
+  knownNames.filter(Boolean).forEach(code);
+
+  const maskText = (text) => {
+    let out = String(text);
+    // 手机号:保留前3后4
+    out = out.replace(/(?<!\d)1[3-9]\d{9}(?!\d)/g, (m) => `${m.slice(0, 3)}****${m.slice(7)}`);
+    // 身份证 18/15 位
+    out = out.replace(/(?<!\d)\d{17}[\dXx](?!\d)/g, '[身份证已脱敏]');
+    out = out.replace(/(?<!\d)\d{15}(?!\d)/g, '[身份证已脱敏]');
+    // 邮箱:保留域名,本地部分打码
+    out = out.replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, (m) => `***${m.slice(m.indexOf('@'))}`);
+    // @提及的中文姓名统一走代号(未知的自动分配新代号)
+    out = out.replace(/@([\u4e00-\u9fa5]{2,6})/g, (_, name) => `@${code(name)}`);
+    // 已知姓名整体替换(长的优先,避免子串误伤)
+    for (const name of [...map.keys()].sort((a, b) => b.length - a.length)) {
+      out = out.split(name).join(map.get(name));
+    }
+    // 脱敏副本不携带图片文件
+    out = out.replace(/!\[图片\]\([^)]*\)/g, '[图片]');
+    return out;
+  };
+
+  return { name: code, maskText };
+}
+
 /** 生成一天的 markdown 行;每条以 HTML 注释携带 messageId(渲染不显示),末尾留 last-message-id 书签 */
 export function dayMarkdownLines(day, msgs) {
   const lines = [`# ${day}`, ''];

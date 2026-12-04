@@ -38,6 +38,9 @@ npm run archive -- --group "群名" --days 7
 # 纯文本归档,不下载图片
 npm run archive -- --day 2026-12-04 --no-download
 
+# 同时输出脱敏副本(群名/姓名/手机号/身份证/邮箱全部代号化或打码,不含图片)
+npm run archive -- --day 2026-12-04 --mask
+
 # 已知群 ID 时跳过搜索
 npm run archive -- --cid <openConversationId> --days 30
 
@@ -50,13 +53,16 @@ npm run reparse
 按「登录人 / 群名 / 日期」组织,每个日期文件夹自包含(md + 当天图片),可直接整体交给其他项目或 agent 使用:
 
 ```
-archive/
+archive/                     # 原始归档(真实信息,仅本地)
 └── 邵泽林/
     └── 12月版本-买家授权联系人与企业主管理员实名-需求讨论群/
         └── 2026-11-23/
             ├── chat.md     # 当天聊天记录
             └── media/      # 当天消息里的图片/文件
-raw/                        # dws 原始返回(重解析用)
+archive-masked/              # --mask 时的脱敏副本(可对外分享)
+└── 群1/
+    └── 2026-11-23/chat.md  # 姓名→成员A/B/C,PII 打码,不含图片
+raw/                         # dws 原始返回(重解析用)
 ```
 
 md 内效果:
