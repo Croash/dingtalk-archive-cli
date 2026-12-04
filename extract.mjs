@@ -163,7 +163,7 @@ export function createMasker(knownNames = []) {
       const size = map.size;
       const codename = `成员${String.fromCharCode(65 + (size % 26))}${size >= 26 ? Math.floor(size / 26) + 1 : ''}`;
       map.set(name, codename);
-      // 3 字及以上姓名,「名」(去姓)也映射到同一代号,覆盖"泽林"这类不带姓的称呼
+      // 3 字及以上姓名,「名」(去姓)也映射到同一代号,覆盖聊天里不带姓直呼其名的场景
       if (name.length >= 3 && !map.has(name.slice(1))) {
         map.set(name.slice(1), codename);
       }
